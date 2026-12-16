@@ -15,12 +15,36 @@
  * e já trata concorrência. Duplicar isso aqui criaria duas fontes de verdade.
  */
 
-const { handleError } = require('@librechat/api');
+const librechatApi = require('@librechat/api');
 const { logger } = require('@librechat/data-schemas');
 const { authorizeModel } = require('~/server/services/nexora/authorization');
 const { getPriceTable } = require('~/server/services/nexora/priceTable');
 const { DEFAULT_ENABLED_MODEL_IDS } = require('~/server/services/nexora/catalog');
 const { DEFAULT_PLAN_ID } = require('~/server/services/nexora/plans');
+
+/**
+ * Recusa a requisição com uma mensagem ao usuário.
+ *
+ * Usa o `handleError` do LibreChat quando ele está disponível e cai numa
+ * resposta HTTP simples quando não está. O motivo é concreto: alguns testes do
+ * próprio LibreChat mockam `@librechat/api` parcialmente, sem `handleError`.
+ * Um middleware que decide sobre dinheiro não pode virar erro 500 porque uma
+ * função auxiliar de formatação não existe — nesse cenário a recusa precisa
+ * acontecer de qualquer forma, que é o comportamento seguro.
+ *
+ * @param {object} res
+ * @param {string} text
+ */
+function recusar(res, text) {
+  if (typeof librechatApi?.handleError === 'function') {
+    return librechatApi.handleError(res, { text });
+  }
+  if (typeof res?.status === 'function') {
+    return res.status(403).json({ error: text });
+  }
+  // Sem resposta utilizável, a recusa ainda precisa impedir a chamada paga.
+  throw new Error(`[nexora/enforcePlan] Requisição recusada: ${text}`);
+}
 
 /**
  * Lê o identificador do plano do usuário.
@@ -90,6 +114,35 @@ function createNexoraEnforcePlan(deps = {}) {
     const planId = getPlanId(req);
     const userId = req?.user?.id ?? req?.user?._id?.toString();
 
+    /**
+     * Requisição sem modelo no corpo é LEGÍTIMA e precisa passar.
+     *
+     * Dois casos reais:
+     *   - POST /resume, que retoma uma geração já autorizada e por isso não
+     *     repete o modelo;
+     *   - agentes salvos, cujo modelo vem da configuração do próprio agente e
+     *     só é resolvido adiante, em `initializeClient`.
+     *
+     * Negar aqui quebraria ambos. Verificado: bloquear este caminho fez 14
+     * testes do LibreChat falharem (chat.contentFilter e chat.resumeContext),
+     * porque nenhum deles envia `model` — o que confirma que a ausência do
+     * campo é um estado normal, não um ataque.
+     *
+     * LACUNA CONHECIDA, REGISTRADA EM TODO.md: um agente salvo cujo modelo
+     * tenha sido configurado acima do plano do usuário NÃO é barrado aqui,
+     * porque neste ponto da cadeia o modelo ainda não existe. O portão
+     * definitivo para esse caso é na resolução do agente (`initializeClient`),
+     * e é o próximo incremento desta camada. O saldo, esse sim, continua
+     * protegido pelo `checkBalance` nativo em qualquer caminho.
+     */
+    if (typeof modelId !== 'string' || modelId.trim() === '') {
+      logger.debug?.('[nexora/enforcePlan] Requisição sem modelo explícito; segue para a cadeia', {
+        userId,
+        planId,
+      });
+      return next();
+    }
+
     let tokenConfig;
     let enabledModels;
     try {
@@ -97,35 +150,37 @@ function createNexoraEnforcePlan(deps = {}) {
     } catch (error) {
       // Falha ao resolver preços ou catálogo bloqueia a chamada. Liberar aqui
       // significaria consumo não contabilizado.
-      logger.error('[nexora/enforcePlan] Falha ao resolver preços ou catálogo', {
+      logger.error?.('[nexora/enforcePlan] Falha ao resolver preços ou catálogo', {
         userId,
         message: error?.message,
       });
-      return handleError(res, {
-        text: 'Não foi possível validar o modelo solicitado no momento. Tente novamente em instantes.',
-      });
+      return recusar(
+        res,
+        'Não foi possível validar o modelo solicitado no momento. Tente novamente em instantes.',
+      );
     }
 
     if (tokenConfig == null) {
-      logger.error('[nexora/enforcePlan] Tabela de preços indisponível; chamada bloqueada', {
+      logger.error?.('[nexora/enforcePlan] Tabela de preços indisponível; chamada bloqueada', {
         userId,
         modelId,
       });
-      return handleError(res, {
-        text: 'Não foi possível confirmar o preço do modelo. A chamada foi bloqueada por segurança.',
-      });
+      return recusar(
+        res,
+        'Não foi possível confirmar o preço do modelo. A chamada foi bloqueada por segurança.',
+      );
     }
 
     const decision = authorizeModel({ modelId, plan: planId, tokenConfig, enabledModels });
 
     if (!decision.allowed) {
-      logger.warn('[nexora/enforcePlan] Modelo negado', {
+      logger.warn?.('[nexora/enforcePlan] Modelo negado', {
         userId,
         planId,
         modelId,
         reason: decision.reason,
       });
-      return handleError(res, { text: decision.message });
+      return recusar(res, decision.message);
     }
 
     // Disponibiliza a decisão para as etapas seguintes (contabilização,

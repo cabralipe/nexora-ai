@@ -29,6 +29,13 @@ const { processModelData, tokenConfigCache } = require('@librechat/api');
  * endpoint NÃO definir um bloco `headers` — veja a explicação em
  * librechat.yaml. Se alguém adicionar headers, a chave vira `OpenRouter:<id>`
  * e esta leitura deixa de encontrar a tabela.
+ *
+ * PREMISSA: INSTALAÇÃO DE TENANT ÚNICO.
+ * `getTokenConfigKey` só devolve o nome puro do endpoint quando não há
+ * `tenantId`; havendo um, devolve uma chave com escopo de tenant. Este módulo
+ * lê E escreve na chave sem escopo, o que é correto para uma instalação única
+ * como esta. Ao adotar multi-tenant, a chave aqui precisa passar a considerar
+ * o tenant, senão todos os tenants compartilhariam uma tabela só.
  */
 const ENDPOINT_NAME = 'OpenRouter';
 const MODELS_URL = 'https://openrouter.ai/api/v1/models';
@@ -72,17 +79,17 @@ async function fetchPriceTable() {
     const table = processModelData(response.data);
 
     if (!isUsableTable(table)) {
-      logger.error('[nexora/priceTable] Provedor devolveu catálogo vazio');
+      logger.error?.('[nexora/priceTable] Provedor devolveu catálogo vazio');
       return null;
     }
 
     await tokenConfigCache().set(ENDPOINT_NAME, table);
-    logger.info(
+    logger.info?.(
       `[nexora/priceTable] Tabela de preços carregada: ${Object.keys(table).length} modelos`,
     );
     return table;
   } catch (error) {
-    logger.error('[nexora/priceTable] Falha ao obter preços do provedor', {
+    logger.error?.('[nexora/priceTable] Falha ao obter preços do provedor', {
       message: error?.message,
     });
     return null;
@@ -111,7 +118,7 @@ async function getPriceTable() {
       return cached;
     }
   } catch (error) {
-    logger.warn('[nexora/priceTable] Falha ao ler o cache de preços', {
+    logger.warn?.('[nexora/priceTable] Falha ao ler o cache de preços', {
       message: error?.message,
     });
   }

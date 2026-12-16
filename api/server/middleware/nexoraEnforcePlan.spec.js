@@ -161,11 +161,29 @@ describe('nexoraEnforcePlan — tentativas de contornar pelo cliente', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  test('requisição sem modelo é bloqueada', async () => {
+  test('requisição sem modelo segue a cadeia em vez de ser bloqueada', async () => {
+    // Ausência de `model` é estado NORMAL, não ataque: POST /resume não repete
+    // o modelo, e agentes salvos resolvem o seu adiante, em initializeClient.
+    // Bloquear aqui quebrou 14 testes do LibreChat (chat.contentFilter e
+    // chat.resumeContext), que é como esta lacuna foi descoberta.
+    //
+    // Consequência registrada em TODO.md: um agente salvo configurado com
+    // modelo acima do plano não é barrado NESTE ponto. O saldo continua
+    // protegido pelo checkBalance nativo em qualquer caminho.
     const next = jest.fn();
     await buildMiddleware()({ body: {}, user: { id: 'u' } }, {}, next);
-    expect(next).not.toHaveBeenCalled();
-    expect(mockHandleError).toHaveBeenCalled();
+
+    expect(next).toHaveBeenCalled();
+    expect(mockHandleError).not.toHaveBeenCalled();
+  });
+
+  test('modelo vazio ou só espaços também segue, sem quebrar', async () => {
+    for (const vazio of ['', '   ']) {
+      const next = jest.fn();
+      mockHandleError.mockClear();
+      await buildMiddleware()({ body: { model: vazio }, user: { id: 'u' } }, {}, next);
+      expect(next).toHaveBeenCalled();
+    }
   });
 });
 
