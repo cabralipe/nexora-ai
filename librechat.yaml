@@ -1,0 +1,139 @@
+# ===========================================================================
+# Nexora AI — Configuração da plataforma
+# ===========================================================================
+# Baseado em librechat.example.yaml do LibreChat v0.8.9 (MIT).
+# Consulte librechat.example.yaml para a referência completa de opções.
+#
+# O que este arquivo faz:
+#   1. Registra o OpenRouter como gateway principal de modelos.
+#   2. Liga o controle nativo de saldo (créditos), com reserva pré-chamada.
+#   3. Define a identidade e os textos em português.
+#
+# O que este arquivo NÃO faz:
+#   - Não contém chaves. Todas vêm de variáveis de ambiente (.env).
+#   - Não define preços de modelo. Os preços são buscados ao vivo no provedor.
+# ===========================================================================
+
+version: 1.3.19
+cache: true
+
+# ---------------------------------------------------------------------------
+# Controle de saldo (créditos)
+# ---------------------------------------------------------------------------
+# Este bloco ativa a infraestrutura financeira NATIVA do LibreChat, que já
+# implementa reserva de créditos antes da chamada, controle de concorrência,
+# operações atômicas de saldo e bloqueio por saldo insuficiente.
+balance:
+  enabled: true
+
+  # Créditos iniciais de toda conta nova = plano Free.
+  #
+  # Derivação (não alterar sem recalcular):
+  #   orçamento Free = R$ 0,30
+  #   câmbio efetivo = 5,40 x 1,08 (margem de segurança) = 5,832 BRL/USD
+  #   R$ 0,30 / 5,832 = US$ 0,051440
+  #   US$ 0,051440 x 1.000.000 créditos/USD = 51.440 créditos
+  #
+  # 1 crédito = 1 micro-dólar. Confira em api/server/services/nexora/pricing.js.
+  startBalance: 51440
+
+  # O plano Free concede créditos UMA ÚNICA VEZ. A renovação automática
+  # permanece desligada aqui de propósito: os planos pagos renovam créditos
+  # somente após a confirmação do pagamento pelo provedor, nunca por tempo.
+  autoRefillEnabled: false
+
+  # Por quanto tempo os créditos de uma requisição em andamento continuam
+  # reservados caso o processo morra sem liberá-los. 30 minutos.
+  reservationTtlMs: 1800000
+
+  # O usuário vê o saldo em créditos. O percentual consumido é calculado
+  # nativamente contra o `allotment` do ciclo.
+  display: 'credits'
+
+# Grava o registro de cada transação de tokens. Obrigatório para auditoria
+# financeira e para o painel administrativo.
+transactions:
+  enabled: true
+
+# ---------------------------------------------------------------------------
+# Interface
+# ---------------------------------------------------------------------------
+interface:
+  customWelcome: 'Bem-vindo à Nexora AI. Escolha um modelo e comece a conversar.'
+  # Mantidos ativos: recursos que o LibreChat já contabiliza com segurança.
+  privacyPolicy:
+    externalUrl: '/privacidade'
+    openNewTab: false
+  termsOfService:
+    externalUrl: '/termos'
+    openNewTab: false
+    modalAcceptance: true
+    modalTitle: 'Termos de Uso da Nexora AI'
+
+# ---------------------------------------------------------------------------
+# Limites de registro e de arquivos
+# ---------------------------------------------------------------------------
+registration:
+  # Lista de domínios permitidos no cadastro fica vazia = todos permitidos.
+  # O cadastro público em si é controlado por ALLOW_REGISTRATION no .env,
+  # que vem DESLIGADO até os limites financeiros estarem validados.
+  socialLogins: []
+
+# ---------------------------------------------------------------------------
+# Endpoints de modelos
+# ---------------------------------------------------------------------------
+endpoints:
+  custom:
+    # =======================================================================
+    # OpenRouter — gateway principal
+    # =======================================================================
+    # IMPORTANTE: o nome precisa ser exatamente 'OpenRouter'.
+    #
+    # O LibreChat compara `name.toLowerCase()` com o enum `FetchTokenConfig`
+    # (packages/data-provider/src/config.ts), que contém 'openrouter'. Essa
+    # correspondência é o que faz o LibreChat buscar os PREÇOS REAIS de cada
+    # modelo na API do provedor e usá-los para cobrar.
+    #
+    # Renomear este endpoint quebra a precificação: os modelos passariam a ser
+    # cobrados pela taxa padrão de US$ 6,00/milhão de tokens. Não renomeie.
+    - name: 'OpenRouter'
+      apiKey: '${OPENROUTER_KEY}'
+      baseURL: 'https://openrouter.ai/api/v1'
+
+      # `fetch: true` é OBRIGATÓRIO aqui. É ele que dispara `fetchModels`, que
+      # por sua vez chama `processModelData` e popula o tokenConfig com os
+      # preços reais do provedor. Sem isso não há cobrança correta.
+      #
+      # Atenção: isso traz o catálogo inteiro do OpenRouter (centenas de
+      # modelos). Quais deles o usuário realmente alcança é decidido no
+      # servidor por api/server/services/nexora/authorization.js, a partir da
+      # lista habilitada pelo administrador. Aparecer no catálogo não habilita.
+      models:
+        default:
+          - 'mistralai/mistral-nemo'
+        fetch: true
+
+      # Título da conversa gerado por um modelo econômico: é uma chamada extra
+      # por conversa e precisa custar o mínimo possível.
+      titleConvo: true
+      titleModel: 'mistralai/mistral-nemo'
+
+      # Modelos do OpenRouter usam tokens de parada variados.
+      dropParams: ['stop']
+      modelDisplayLabel: 'Nexora AI'
+
+      # NÃO adicionar um bloco `headers` aqui.
+      #
+      # Motivo técnico: `getTokenConfigKey` (packages/api/src/endpoints/custom/
+      # initialize.ts) calcula
+      #     willForwardUserScopedHeaders = !!endpointConfig.headers && !userProvidesURL
+      # e, quando verdadeiro, passa a usar uma chave de cache POR USUÁRIO
+      # (`OpenRouter:<userId>`) para a tabela de preços.
+      #
+      # Numa plataforma com muitos assinantes isso significaria uma tabela de
+      # preços fria para cada usuário novo e uma busca ao provedor por usuário.
+      # Sem `headers`, a chave é apenas 'OpenRouter': uma única tabela de preços
+      # compartilhada, quente para todos.
+      #
+      # O custo de abrir mão disso é só a atribuição cosmética (HTTP-Referer e
+      # X-Title) no painel do OpenRouter.

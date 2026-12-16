@@ -79,6 +79,16 @@ api/tsconfig.json
 librechat.yaml
 librechat.yml
 
+# Nexora AI: no LibreChat original, librechat.yaml é configuração de cada
+# usuário e por isso fica fora do versionamento. Nesta plataforma comercial a
+# configuração É parte do produto — define o gateway de modelos e o controle de
+# saldo —, então precisa ser versionada e revisada como código.
+#
+# O arquivo não contém segredo algum: apenas referências a variáveis de
+# ambiente (${OPENROUTER_KEY}). As chaves continuam exclusivamente no .env,
+# que segue ignorado logo abaixo.
+!librechat.yaml
+
 # Environment
 .env*
 my.secrets
