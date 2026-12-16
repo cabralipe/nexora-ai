@@ -19,6 +19,7 @@ const {
   buildEndpointOption,
   canAccessAgentFromBody,
 } = require('~/server/middleware');
+const { nexoraEnforcePlan } = require('~/server/middleware/nexoraEnforcePlan');
 const { initializeClient } = require('~/server/services/Endpoints/agents');
 const guardSubagentThreadTurn = require('~/server/middleware/validate/subagentThreadTurn');
 const AgentController = require('~/server/controllers/agents/request');
@@ -61,6 +62,15 @@ router.use(checkAgentResourceAccess);
 router.use(validateConvoAccess);
 router.use(guardSubagentThreadTurn);
 router.use(buildEndpointOption);
+/**
+ * Nexora AI: aplica as regras de plano (modelo autorizado, categoria e teto de
+ * preço) no servidor.
+ *
+ * Posição deliberada: depois de `buildEndpointOption`, para que o modelo já
+ * esteja resolvido — inclusive quando vier de um modelSpec —, e antes do
+ * controller, para que nenhuma chamada ao provedor ocorra sem autorização.
+ */
+router.use(nexoraEnforcePlan);
 
 const controller = async (req, res, next) => {
   await AgentController(req, res, next, initializeClient, addTitle);
