@@ -4,7 +4,7 @@ Documento de estado real do projeto. Nada aqui é aspiracional: o que está
 marcado como pronto foi executado e verificado; o que não foi, está listado
 como pendência com o motivo.
 
-Última atualização: 2026-12-16.
+Última atualização: 2026-12-17.
 
 ---
 
@@ -38,9 +38,12 @@ como pendência com o motivo.
 - [x] Autorização de modelo por plano **aplicada no servidor**, inserida na
       rota de chat de agentes depois de `buildEndpointOption`.
 - [x] Falha fechada: preço desconhecido ou tabela indisponível bloqueia.
+- [x] Endpoint NATIVO da OpenAI suportado, com preço vindo das tabelas do
+      LibreChat. Os preços declarados no catálogo são conferidos contra essas
+      tabelas em tempo de teste, o que detecta mudança de preço no upstream.
 
 ### Testes
-- [x] **186 testes** passando (`npm run test:api` restrito aos módulos Nexora
+- [x] **209 testes** passando (`npm run test:api` restrito aos módulos Nexora
       mais as suítes de rota afetadas).
 - [x] Regressão introduzida e corrigida: o bloqueio de requisições sem `model`
       quebrou 14 testes do LibreChat; a causa era um bug real do middleware.
@@ -117,12 +120,12 @@ exercitado no caminho Free.
 
 | Item | Depende de |
 |---|---|
-| Subir a plataforma e conversar de verdade | Docker em execução e `OPENROUTER_KEY` |
+| Subir a plataforma e conversar de verdade | Docker em execução e uma chave: `OPENROUTER_KEY` ou `OPENAI_API_KEY` |
 | Validar o débito de créditos ponta a ponta | O mesmo |
 | Checkout em sandbox | Credenciais do Asaas |
 | Verificação de e-mail e recuperação de senha | Credenciais de SMTP |
 
 **Nada foi executado ponta a ponta.** O serviço do Docker não estava em
 execução durante o desenvolvimento, então a Fase 1 **não está validada**. Os
-186 testes são testes de unidade com dependências injetadas — não são de
+209 testes são testes de unidade com dependências injetadas — não são de
 integração nem E2E.

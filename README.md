@@ -50,15 +50,31 @@ O script gera os segredos locais (`CREDS_KEY`, `CREDS_IV`, `JWT_SECRET`,
 `JWT_REFRESH_SECRET`, `MEILI_MASTER_KEY`) e cria o `.env`. É idempotente: rodar
 de novo nunca sobrescreve um valor já preenchido.
 
-**2. Informar a chave do OpenRouter**
+**2. Informar uma chave de provedor**
 
-Edite o `.env` e preencha:
+Há dois caminhos. Edite o `.env` e preencha **um** deles:
 
 ```
+# Caminho recomendado: dá acesso a GPT, Claude, Gemini, DeepSeek e Mistral
 OPENROUTER_KEY=sk-or-v1-...
+
+# Alternativa: só modelos da OpenAI
+OPENAI_API_KEY=sk-proj-...
 ```
 
-Ou passe direto ao script:
+Os dois funcionam e podem conviver, mas têm **regimes de preço diferentes**:
+
+| | OpenRouter | OpenAI nativo |
+|---|---|---|
+| Origem do preço | buscado ao vivo no provedor | tabelas estáticas do LibreChat |
+| Formato do ID | `openai/gpt-4o-mini` | `gpt-4o-mini` |
+| Modelos | todos os provedores | só OpenAI |
+
+Só o OpenRouter entrega a premissa de **multimodelos** do produto. Com apenas a
+chave da OpenAI você consegue validar o chat, a cobrança e o portão de planos —
+mas não vai ver Claude, Gemini, DeepSeek nem Mistral.
+
+Para gravar a chave do OpenRouter pelo script:
 
 ```powershell
 .\scripts\nexora-setup.ps1 -OpenRouterKey "sk-or-v1-..."
