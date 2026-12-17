@@ -115,7 +115,29 @@ function principal() {
     console.log(`  ${cor.ok('gerado')}   ${chave} ${cor.fraco(`— ${nota}`)}`);
   }
 
-  // 3. Gravar a chave do OpenRouter, se fornecida.
+  // 3. Garantir UID e GID.
+  //
+  // O docker-compose.yml usa `user: "${UID}:${GID}"` em três serviços (api,
+  // meilisearch e rag_api). No Windows essas variáveis não existem no ambiente
+  // e virariam ":", impedindo os contêineres de subir. No Linux e no macOS o
+  // valor correto é o do usuário atual, para que os diretórios montados
+  // (uploads, logs, images) não deem erro de permissão.
+  const ehWindows = process.platform === 'win32';
+  for (const [chave, valorUnix] of [
+    ['UID', typeof process.getuid === 'function' ? process.getuid() : 1000],
+    ['GID', typeof process.getgid === 'function' ? process.getgid() : 1000],
+  ]) {
+    const atual = lerValor(conteudo, chave);
+    if (atual != null && atual !== '') {
+      continue;
+    }
+    // 1000 é o usuário padrão da imagem Linux, adequado quando o host é Windows.
+    const valor = ehWindows ? 1000 : valorUnix;
+    conteudo = definirValor(conteudo, chave, valor);
+    console.log(`  ${cor.ok('definido')} ${chave}=${valor} ${cor.fraco('— exigido pelo compose')}`);
+  }
+
+  // 4. Gravar a chave do OpenRouter, se fornecida.
   if (chaveOpenRouter) {
     conteudo = definirValor(conteudo, 'OPENROUTER_KEY', chaveOpenRouter);
     console.log(`  ${cor.ok('gravado')}  OPENROUTER_KEY`);
@@ -123,7 +145,7 @@ function principal() {
 
   writeFileSync(caminhoEnv, conteudo, 'utf8');
 
-  // 4. Dizer com honestidade o que ainda falta.
+  // 5. Dizer com honestidade o que ainda falta.
   const chaveAtual = lerValor(conteudo, 'OPENROUTER_KEY');
   const faltaChave = chaveAtual == null || chaveAtual === '';
 

@@ -125,6 +125,13 @@ junit.xml
 docker-compose.override.yaml
 docker-compose.override.yml
 
+# Nexora AI: no LibreChat original o override é ajuste local de cada usuário.
+# Aqui ele é OBRIGATÓRIO e faz parte do produto: é o que constrói a imagem a
+# partir do fonte local (sem ele, o código comercial não entra no contêiner) e
+# o que monta o librechat.yaml (sem ele, não há endpoint nem controle de saldo).
+# Não contém segredos.
+!docker-compose.override.yml
+
 # meilisearch
 meilisearch
 meilisearch.exe

@@ -1,0 +1,47 @@
+# ===========================================================================
+# Nexora AI — Override do Docker Compose
+# ===========================================================================
+# ESTE ARQUIVO É OBRIGATÓRIO. Sem ele, `docker compose up -d` sobe o LibreChat
+# puro, sem nada da Nexora. Dois motivos concretos:
+#
+#   1. O docker-compose.yml padrão usa uma IMAGEM PRÉ-CONSTRUÍDA
+#      (registry.librechat.ai/.../librechat-dev:latest). Nosso código comercial
+#      — o portão de planos em api/server/middleware/nexoraEnforcePlan.js e os
+#      módulos em api/server/services/nexora/ — está no fonte local e NÃO entra
+#      nessa imagem. O contêiner rodaria sem a autorização por plano.
+#
+#   2. O docker-compose.yml padrão NÃO monta o librechat.yaml. Sem ele, o
+#      endpoint do OpenRouter não existe e o controle de saldo fica desligado.
+#      O sintoma seria "a plataforma subiu, mas não há modelo nenhum".
+#
+# Nenhum dos dois gera erro evidente: geram uma plataforma que parece funcionar
+# e não é a nossa. Por isso este arquivo é versionado, e não um `.example`.
+# ===========================================================================
+
+services:
+  api:
+    # Constrói a partir do fonte local, para que o código Nexora entre na
+    # imagem. Substitui a imagem pré-construída do compose padrão.
+    #
+    # A primeira construção demora vários minutos (instala dependências e
+    # compila o front-end). As seguintes aproveitam o cache de camadas.
+    image: nexora-ai
+    build:
+      context: .
+      target: node
+
+    # Observação sobre UID/GID: o compose padrão usa `user: "${UID}:${GID}"` em
+    # TRÊS serviços (api, meilisearch e rag_api). No Windows essas variáveis não
+    # existem no ambiente e virariam ":", impedindo os contêineres de subir.
+    #
+    # A correção NÃO está aqui, e sim no .env, que define UID e GID de uma vez
+    # para os três — corrigir apenas este serviço deixaria os outros dois
+    # quebrados. O script de configuração grava esses valores automaticamente.
+
+    volumes:
+      # Monta a configuração comercial. O compose mescla esta lista com a do
+      # arquivo base, então os volumes originais (.env, uploads, logs, images)
+      # continuam valendo.
+      - type: bind
+        source: ./librechat.yaml
+        target: /app/librechat.yaml
