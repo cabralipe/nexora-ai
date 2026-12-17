@@ -67,7 +67,19 @@ Ou passe direto ao script:
 **3. Subir a plataforma**
 
 ```bash
-docker compose up -d
+docker compose up -d --build
+```
+
+A primeira execução **constrói a imagem a partir do fonte local** e leva
+vários minutos. Isso é necessário: o `docker-compose.yml` padrão usa uma imagem
+pré-construída do LibreChat, que não contém o código comercial da Nexora. O
+`docker-compose.override.yml` (versionado, obrigatório) troca essa imagem pela
+construção local e monta o `librechat.yaml`.
+
+Acompanhe os registros até a aplicação responder:
+
+```bash
+docker compose logs -f api
 ```
 
 **4. Acessar**
