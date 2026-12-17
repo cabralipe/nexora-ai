@@ -83,6 +83,33 @@ registration:
 # Endpoints de modelos
 # ---------------------------------------------------------------------------
 endpoints:
+  # =========================================================================
+  # OpenAI — endpoint NATIVO (opcional)
+  # =========================================================================
+  # Ativado automaticamente quando OPENAI_API_KEY está definida no .env.
+  # Útil para testar a plataforma com uma chave da OpenAI, sem OpenRouter.
+  #
+  # Regime de preços DIFERENTE do gateway: aqui os preços vêm das tabelas
+  # estáticas do próprio LibreChat (packages/data-schemas/src/methods/tx.ts),
+  # não de uma busca ao provedor. Os identificadores também diferem — aqui é
+  # 'gpt-4o-mini', no OpenRouter é 'openai/gpt-4o-mini'. Os dois convivem:
+  # `resolveModelRates` resolve cada um pelo regime do seu endpoint.
+  #
+  # A lista abaixo é restrita de propósito. O catálogo da OpenAI tem modelos
+  # bem mais caros, e deixar `fetch: true` aqui os ofereceria automaticamente.
+  # Atenção: no endpoint NATIVO, `models` é uma lista simples — diferente do
+  # endpoint custom, onde é um objeto com `default` e `fetch`. Os dois schemas
+  # não são intercambiáveis.
+  openAI:
+    models:
+      - 'gpt-4o-mini'
+      - 'gpt-4.1-mini'
+      - 'gpt-5-mini'
+      - 'gpt-4.1'
+      - 'gpt-4o'
+    titleConvo: true
+    titleModel: 'gpt-4o-mini'
+
   custom:
     # =======================================================================
     # OpenRouter — gateway principal

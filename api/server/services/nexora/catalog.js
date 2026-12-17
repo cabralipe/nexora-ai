@@ -259,8 +259,87 @@ const DEFAULT_ENABLED_MODELS = Object.freeze([
   },
 ]);
 
-/** Apenas os identificadores, no formato que `authorizeModel` consome. */
-const DEFAULT_ENABLED_MODEL_IDS = Object.freeze(DEFAULT_ENABLED_MODELS.map((m) => m.id));
+/**
+ * Modelos do endpoint NATIVO da OpenAI, habilitados quando `OPENAI_API_KEY`
+ * está configurada.
+ *
+ * Estes identificadores NÃO têm prefixo de provedor — a API da OpenAI usa
+ * `gpt-4o-mini`, enquanto o mesmo modelo no OpenRouter é `openai/gpt-4o-mini`.
+ * Os dois convivem: o preço de cada um é resolvido pelo regime do seu endpoint
+ * (veja `resolveModelRates` em priceTable.js).
+ *
+ * Os preços abaixo foram conferidos nas tabelas nativas do LibreChat
+ * (`packages/data-schemas/src/methods/tx.ts`), que são a fonte usada para
+ * cobrar nestes endpoints. Continuam sendo referência humana.
+ *
+ * Observação: o acesso a cada modelo depende do nível da conta OpenAI do
+ * administrador. Um modelo habilitado aqui para o qual a conta não tenha acesso
+ * falhará na chamada ao provedor, não na autorização.
+ */
+const DEFAULT_ENABLED_OPENAI_MODELS = Object.freeze([
+  {
+    id: 'gpt-4o-mini',
+    label: 'GPT-4o Mini',
+    provider: 'OpenAI',
+    category: CATEGORIES.ECONOMICO,
+    minPlan: 'free',
+    promptUsd: 0.15,
+    completionUsd: 0.6,
+    contextLength: 128_000,
+  },
+  {
+    id: 'gpt-4.1-mini',
+    label: 'GPT-4.1 Mini',
+    provider: 'OpenAI',
+    category: CATEGORIES.AVANCADO,
+    minPlan: 'basic',
+    promptUsd: 0.4,
+    completionUsd: 1.6,
+    contextLength: 1_047_576,
+  },
+  {
+    id: 'gpt-5-mini',
+    label: 'GPT-5 Mini',
+    provider: 'OpenAI',
+    category: CATEGORIES.AVANCADO,
+    minPlan: 'basic',
+    promptUsd: 0.25,
+    completionUsd: 2.0,
+    contextLength: 400_000,
+  },
+  {
+    id: 'gpt-4.1',
+    label: 'GPT-4.1',
+    provider: 'OpenAI',
+    category: CATEGORIES.AVANCADO,
+    minPlan: 'plus',
+    promptUsd: 2.0,
+    completionUsd: 8.0,
+    contextLength: 1_047_576,
+  },
+  {
+    id: 'gpt-4o',
+    label: 'GPT-4o',
+    provider: 'OpenAI',
+    category: CATEGORIES.AVANCADO,
+    minPlan: 'plus',
+    promptUsd: 2.5,
+    completionUsd: 10.0,
+    contextLength: 128_000,
+  },
+]);
+
+/**
+ * Apenas os identificadores, no formato que `authorizeModel` consome.
+ *
+ * Reúne o gateway e o endpoint nativo: um identificador habilitado continua
+ * habilitado independentemente de qual endpoint o sirva, e o preço é resolvido
+ * pelo regime correspondente.
+ */
+const DEFAULT_ENABLED_MODEL_IDS = Object.freeze([
+  ...DEFAULT_ENABLED_MODELS.map((m) => m.id),
+  ...DEFAULT_ENABLED_OPENAI_MODELS.map((m) => m.id),
+]);
 
 /**
  * Modelo padrão de uma instalação nova: o mais barato que funciona para todos
@@ -293,6 +372,7 @@ function groupByCategory(models = DEFAULT_ENABLED_MODELS) {
 
 module.exports = {
   DEFAULT_ENABLED_MODELS,
+  DEFAULT_ENABLED_OPENAI_MODELS,
   DEFAULT_ENABLED_MODEL_IDS,
   DEFAULT_MODEL_ID,
   listProviders,

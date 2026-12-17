@@ -8,7 +8,11 @@ jest.mock('@librechat/data-schemas', () => ({
   logger: { warn: jest.fn(), error: jest.fn(), info: jest.fn(), debug: jest.fn() },
 }));
 
-const { createNexoraEnforcePlan, resolveRequestedModel } = require('./nexoraEnforcePlan');
+const {
+  createNexoraEnforcePlan,
+  resolveRequestedModel,
+  resolveRequestedEndpoint,
+} = require('./nexoraEnforcePlan');
 
 /** Preços no mesmo formato que `processModelData` produz. */
 const TOKEN_CONFIG = {
@@ -31,7 +35,9 @@ function buildReq({ model, planId, viaEndpointOption = true } = {}) {
 
 function buildMiddleware(overrides = {}) {
   return createNexoraEnforcePlan({
-    getTokenConfig: async () => TOKEN_CONFIG,
+    // Imita `resolveModelRates`: devolve o preço de UM modelo, ou null quando
+    // não souber — que é o contrato que obriga o chamador a negar.
+    getRates: async ({ modelId }) => TOKEN_CONFIG[modelId] ?? null,
     getEnabledModels: async () => HABILITADOS,
     ...overrides,
   });
@@ -188,9 +194,9 @@ describe('nexoraEnforcePlan — tentativas de contornar pelo cliente', () => {
 });
 
 describe('nexoraEnforcePlan — falha fechada', () => {
-  test('tabela de preços indisponível bloqueia a chamada', async () => {
+  test('preço indisponível bloqueia a chamada', async () => {
     const next = jest.fn();
-    await buildMiddleware({ getTokenConfig: async () => null })(
+    await buildMiddleware({ getRates: async () => null })(
       buildReq({ model: 'barato/economico', planId: 'pro' }),
       {},
       next,
@@ -200,9 +206,10 @@ describe('nexoraEnforcePlan — falha fechada', () => {
     expect(mockHandleError.mock.calls[0][1].text).toMatch(/bloqueada por segurança/i);
   });
 
-  test('tabela de preços vazia bloqueia a chamada', async () => {
+  test('preço sem valores numéricos bloqueia a chamada', async () => {
+    // Cenário real: o provedor devolveu o modelo, mas sem preço utilizável.
     const next = jest.fn();
-    await buildMiddleware({ getTokenConfig: async () => ({}) })(
+    await buildMiddleware({ getRates: async () => ({ context: 8000 }) })(
       buildReq({ model: 'barato/economico', planId: 'pro' }),
       {},
       next,
@@ -213,7 +220,7 @@ describe('nexoraEnforcePlan — falha fechada', () => {
   test('erro ao buscar preços bloqueia em vez de liberar', async () => {
     const next = jest.fn();
     await buildMiddleware({
-      getTokenConfig: async () => {
+      getRates: async () => {
         throw new Error('provedor fora do ar');
       },
     })(buildReq({ model: 'barato/economico', planId: 'pro' }), {}, next);
@@ -238,6 +245,102 @@ describe('nexoraEnforcePlan — falha fechada', () => {
     await buildMiddleware({
       getEnabledModels: async () => ['fantasma/modelo'],
     })(buildReq({ model: 'fantasma/modelo', planId: 'pro' }), {}, next);
+
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+describe('nexoraEnforcePlan — endpoints nativos convivendo com o gateway', () => {
+  /**
+   * O mesmo modelo tem identificador diferente em cada regime: no gateway é
+   * 'openai/gpt-4o-mini', no endpoint nativo é 'gpt-4o-mini'. O preço precisa
+   * ser resolvido pelo regime do endpoint que vai servir a requisição.
+   */
+  const PRECOS_POR_ENDPOINT = {
+    OpenRouter: { 'openai/gpt-4o-mini': { prompt: 0.15, completion: 0.6 } },
+    openAI: { 'gpt-4o-mini': { prompt: 0.15, completion: 0.6 } },
+  };
+
+  const middlewareComEndpoints = createNexoraEnforcePlan({
+    getRates: async ({ modelId, endpoint }) => PRECOS_POR_ENDPOINT[endpoint]?.[modelId] ?? null,
+    getEnabledModels: async () => ['openai/gpt-4o-mini', 'gpt-4o-mini'],
+  });
+
+  test('lê o endpoint do endpointOption', () => {
+    expect(resolveRequestedEndpoint({ body: { endpointOption: { endpoint: 'openAI' } } })).toBe(
+      'openAI',
+    );
+  });
+
+  test('cai no corpo bruto e depois nos parâmetros da rota', () => {
+    expect(resolveRequestedEndpoint({ body: { endpoint: 'openAI' } })).toBe('openAI');
+    expect(resolveRequestedEndpoint({ body: {}, params: { endpoint: 'openAI' } })).toBe('openAI');
+    expect(resolveRequestedEndpoint({ body: {} })).toBeUndefined();
+  });
+
+  test('modelo nativo da OpenAI é autorizado no plano Free', async () => {
+    const next = jest.fn();
+    const req = {
+      body: { endpointOption: { endpoint: 'openAI', model_parameters: { model: 'gpt-4o-mini' } } },
+      user: { id: 'u' },
+    };
+
+    await middlewareComEndpoints(req, {}, next);
+
+    expect(next).toHaveBeenCalled();
+    expect(req.nexora).toMatchObject({ modelId: 'gpt-4o-mini', category: 'economico' });
+  });
+
+  test('o mesmo modelo pelo gateway também é autorizado, com o ID prefixado', async () => {
+    const next = jest.fn();
+    const req = {
+      body: {
+        endpointOption: {
+          endpoint: 'OpenRouter',
+          model_parameters: { model: 'openai/gpt-4o-mini' },
+        },
+      },
+      user: { id: 'u' },
+    };
+
+    await middlewareComEndpoints(req, {}, next);
+    expect(next).toHaveBeenCalled();
+  });
+
+  test('o ID do gateway NÃO é aceito no endpoint nativo', async () => {
+    // Trocar de endpoint sem trocar o identificador tem de falhar fechado, em
+    // vez de resolver um preço de outro regime.
+    const next = jest.fn();
+    await middlewareComEndpoints(
+      {
+        body: {
+          endpointOption: { endpoint: 'openAI', model_parameters: { model: 'openai/gpt-4o-mini' } },
+        },
+        user: { id: 'u' },
+      },
+      {},
+      next,
+    );
+
+    expect(next).not.toHaveBeenCalled();
+    expect(mockHandleError).toHaveBeenCalled();
+  });
+
+  test('endpoint desconhecido bloqueia por preço não confirmado', async () => {
+    const next = jest.fn();
+    await middlewareComEndpoints(
+      {
+        body: {
+          endpointOption: {
+            endpoint: 'provedor-pirata',
+            model_parameters: { model: 'gpt-4o-mini' },
+          },
+        },
+        user: { id: 'u' },
+      },
+      {},
+      next,
+    );
 
     expect(next).not.toHaveBeenCalled();
   });

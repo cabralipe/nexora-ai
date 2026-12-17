@@ -200,3 +200,120 @@ describe('coerência — a âncora de unidades não pode mudar sem aviso', () =>
     expect(CREDITS_PER_USD).toBe(1_000_000);
   });
 });
+
+describe('coerência — catálogo nativo da OpenAI x tabelas do LibreChat', () => {
+  const { DEFAULT_ENABLED_OPENAI_MODELS } = require('./catalog');
+  const { getNativeModelRates } = require('./priceTable');
+
+  test('todo modelo nativo é reconhecido pelas tabelas do LibreChat', () => {
+    // Se o LibreChat deixar de reconhecer um destes, a cobrança cairia no
+    // defaultRate de US$ 6/M — e o portão passaria a bloquear o modelo.
+    for (const modelo of DEFAULT_ENABLED_OPENAI_MODELS) {
+      expect({
+        id: modelo.id,
+        reconhecido: getNativeModelRates(modelo.id, 'openAI') != null,
+      }).toEqual({ id: modelo.id, reconhecido: true });
+    }
+  });
+
+  test('os preços documentados batem com os que o LibreChat usa para cobrar', () => {
+    // Esta é a verificação que pega uma mudança de preço numa atualização do
+    // upstream: o catálogo é referência humana, mas precisa refletir a verdade.
+    for (const modelo of DEFAULT_ENABLED_OPENAI_MODELS) {
+      const reais = getNativeModelRates(modelo.id, 'openAI');
+      expect({ id: modelo.id, ...reais }).toEqual({
+        id: modelo.id,
+        prompt: modelo.promptUsd,
+        completion: modelo.completionUsd,
+      });
+    }
+  });
+
+  test('a categoria documentada confere com a derivada do preço nativo', () => {
+    const { categorizeByRate } = require('./plans');
+
+    for (const modelo of DEFAULT_ENABLED_OPENAI_MODELS) {
+      const reais = getNativeModelRates(modelo.id, 'openAI');
+      expect({ id: modelo.id, categoria: categorizeByRate(reais) }).toEqual({
+        id: modelo.id,
+        categoria: modelo.category,
+      });
+    }
+  });
+
+  test('o minPlan documentado confere com a autorização real', () => {
+    const tokenConfig = Object.fromEntries(
+      DEFAULT_ENABLED_OPENAI_MODELS.map((m) => [m.id, getNativeModelRates(m.id, 'openAI')]),
+    );
+    const habilitados = DEFAULT_ENABLED_OPENAI_MODELS.map((m) => m.id);
+
+    for (const modelo of DEFAULT_ENABLED_OPENAI_MODELS) {
+      const decisao = authorizeModel({
+        modelId: modelo.id,
+        plan: modelo.minPlan,
+        tokenConfig,
+        enabledModels: habilitados,
+      });
+      expect({ id: modelo.id, permitido: decisao.allowed }).toEqual({
+        id: modelo.id,
+        permitido: true,
+      });
+    }
+  });
+
+  test('modelo inexistente não recebe preço — falha fechada, sem defaultRate', () => {
+    // getMultiplier devolveria 6 para qualquer coisa; aceitar isso seria
+    // inventar preço. getValueKey é quem distingue desconhecido.
+    expect(getNativeModelRates('modelo-que-nao-existe-xyz', 'openAI')).toBeNull();
+  });
+
+  test('há um modelo nativo utilizável no plano Free', () => {
+    // Sem isso, quem só tem chave da OpenAI não conseguiria conversar.
+    const tokenConfig = Object.fromEntries(
+      DEFAULT_ENABLED_OPENAI_MODELS.map((m) => [m.id, getNativeModelRates(m.id, 'openAI')]),
+    );
+    const habilitados = DEFAULT_ENABLED_OPENAI_MODELS.map((m) => m.id);
+
+    const noFree = DEFAULT_ENABLED_OPENAI_MODELS.filter(
+      (m) =>
+        authorizeModel({ modelId: m.id, plan: 'free', tokenConfig, enabledModels: habilitados })
+          .allowed,
+    );
+
+    expect(noFree.length).toBeGreaterThan(0);
+  });
+});
+
+describe('coerência — endpoint nativo da OpenAI no yaml', () => {
+  const { DEFAULT_ENABLED_OPENAI_MODELS } = require('./catalog');
+
+  test('todo modelo listado no yaml está habilitado no catálogo', () => {
+    // Impede que a interface ofereça um modelo que o portão recusaria.
+    const config = carregarConfig();
+    const habilitados = DEFAULT_ENABLED_OPENAI_MODELS.map((m) => m.id);
+
+    for (const modelo of config.endpoints.openAI.models) {
+      expect({ modelo, habilitado: habilitados.includes(modelo) }).toEqual({
+        modelo,
+        habilitado: true,
+      });
+    }
+  });
+
+  test('o modelo de título é econômico — é uma chamada extra por conversa', () => {
+    const config = carregarConfig();
+    const titulo = DEFAULT_ENABLED_OPENAI_MODELS.find(
+      (m) => m.id === config.endpoints.openAI.titleModel,
+    );
+
+    expect(titulo).toBeDefined();
+    expect(titulo.category).toBe('economico');
+  });
+
+  test('o yaml não liga a busca automática de modelos da OpenAI', () => {
+    // O catálogo da OpenAI tem modelos bem mais caros; buscá-lo os ofereceria
+    // automaticamente, contra a regra de habilitação explícita.
+    const config = carregarConfig();
+    expect(Array.isArray(config.endpoints.openAI.models)).toBe(true);
+  });
+});

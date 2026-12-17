@@ -136,10 +136,123 @@ async function getPriceTable() {
   return null;
 }
 
+/**
+ * Métodos de precificação nativos do LibreChat, usados para os endpoints
+ * próprios (openAI, anthropic, google...), cujos preços NÃO vêm do OpenRouter.
+ *
+ * São funções puras sobre tabelas estáticas: não tocam o banco, apesar de a
+ * fábrica receber o mongoose. Criadas uma vez, sob demanda.
+ */
+let txMethods = null;
+function getTxMethods() {
+  if (txMethods == null) {
+    const mongoose = require('mongoose');
+    const { createTxMethods } = require('@librechat/data-schemas');
+    const { matchModelName, findMatchingPattern } = require('@librechat/api');
+    txMethods = createTxMethods(mongoose, { matchModelName, findMatchingPattern });
+  }
+  return txMethods;
+}
+
+/**
+ * Preço de um modelo servido por um endpoint NATIVO do LibreChat.
+ *
+ * Cuidado essencial: `getMultiplier` nunca devolve "desconhecido" — para um
+ * modelo que não reconhece, devolve o `defaultRate` de US$ 6,00 por milhão.
+ * Aceitar esse número seria inventar um preço e cobrar errado em silêncio.
+ *
+ * Por isso a verificação acontece em `getValueKey`, que devolve `undefined`
+ * quando o modelo não é reconhecido. Só com uma chave válida o preço é aceito.
+ *
+ * @param {string} modelId
+ * @param {string} endpoint nome do endpoint nativo (ex.: 'openAI')
+ * @returns {{prompt: number, completion: number}|null}
+ */
+function getNativeModelRates(modelId, endpoint) {
+  try {
+    const tx = getTxMethods();
+    const valueKey = tx.getValueKey(modelId, endpoint);
+
+    if (valueKey == null) {
+      logger.warn?.('[nexora/priceTable] Modelo não reconhecido pelas tabelas nativas', {
+        modelId,
+        endpoint,
+      });
+      return null;
+    }
+
+    const prompt = tx.getMultiplier({ model: modelId, endpoint, tokenType: 'prompt' });
+    const completion = tx.getMultiplier({ model: modelId, endpoint, tokenType: 'completion' });
+
+    if (!Number.isFinite(prompt) || !Number.isFinite(completion)) {
+      return null;
+    }
+    return { prompt, completion };
+  } catch (error) {
+    logger.error?.('[nexora/priceTable] Falha ao resolver preço nativo', {
+      modelId,
+      endpoint,
+      message: error?.message,
+    });
+    return null;
+  }
+}
+
+/**
+ * Indica se o endpoint é o gateway OpenRouter, cujos preços são buscados no
+ * provedor, em vez de um endpoint nativo com tabela estática.
+ *
+ * @param {string} [endpoint]
+ */
+function isGatewayEndpoint(endpoint) {
+  return typeof endpoint === 'string' && endpoint.toLowerCase() === ENDPOINT_NAME.toLowerCase();
+}
+
+/**
+ * Resolve o preço de UM modelo, qualquer que seja o endpoint que o serve.
+ *
+ * É o ponto único consultado pela autorização. Unifica os dois regimes de
+ * precificação do LibreChat:
+ *
+ *   - gateway OpenRouter → tabela buscada ao vivo, com IDs prefixados
+ *     ('openai/gpt-4.1-mini');
+ *   - endpoints nativos  → tabelas estáticas do LibreChat, com IDs simples
+ *     ('gpt-4.1-mini').
+ *
+ * Devolve `null` quando o preço não pode ser confirmado. Quem chama DEVE negar.
+ *
+ * @param {{modelId: string, endpoint?: string}} params
+ * @returns {Promise<{prompt: number, completion: number}|null>}
+ */
+async function resolveModelRates({ modelId, endpoint }) {
+  if (typeof modelId !== 'string' || modelId.trim() === '') {
+    return null;
+  }
+
+  // Endpoint nativo: tabela estática, sem rede.
+  if (endpoint != null && !isGatewayEndpoint(endpoint)) {
+    return getNativeModelRates(modelId, endpoint);
+  }
+
+  // Gateway: tabela buscada no provedor.
+  const table = await getPriceTable();
+  if (table == null) {
+    return null;
+  }
+  const rates = table[modelId];
+  if (rates == null) {
+    return null;
+  }
+  return rates;
+}
+
 module.exports = {
   ENDPOINT_NAME,
   MODELS_URL,
   getPriceTable,
   fetchPriceTable,
   resetPriceTableMemo,
+  getNativeModelRates,
+  isGatewayEndpoint,
+  resolveModelRates,
 };

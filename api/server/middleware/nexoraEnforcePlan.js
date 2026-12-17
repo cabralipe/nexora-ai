@@ -18,7 +18,7 @@
 const librechatApi = require('@librechat/api');
 const { logger } = require('@librechat/data-schemas');
 const { authorizeModel } = require('~/server/services/nexora/authorization');
-const { getPriceTable } = require('~/server/services/nexora/priceTable');
+const { resolveModelRates } = require('~/server/services/nexora/priceTable');
 const { DEFAULT_ENABLED_MODEL_IDS } = require('~/server/services/nexora/catalog');
 const { DEFAULT_PLAN_ID } = require('~/server/services/nexora/plans');
 
@@ -95,19 +95,37 @@ function resolveRequestedModel(req) {
 }
 
 /**
+ * Extrai o endpoint que vai servir a requisição.
+ *
+ * Necessário porque os dois regimes de precificação do LibreChat dependem dele:
+ * o gateway OpenRouter tem preços buscados ao vivo (IDs prefixados, como
+ * `openai/gpt-4o-mini`), e os endpoints nativos têm tabelas estáticas (IDs
+ * simples, como `gpt-4o-mini`). O mesmo modelo tem identificador diferente em
+ * cada um, então resolver o preço sem saber o endpoint daria falso negativo.
+ *
+ * @param {object} req
+ * @returns {string|undefined}
+ */
+function resolveRequestedEndpoint(req) {
+  const body = req?.body ?? {};
+  return body?.endpointOption?.endpoint ?? body?.endpoint ?? req?.params?.endpoint;
+}
+
+/**
  * Cria o middleware de aplicação de plano.
  *
  * As dependências são injetáveis para permitir teste sem banco nem rede.
  *
  * @param {object} [deps]
  * @param {(req: object) => string} [deps.getPlanId]
- * @param {() => Promise<string[]>} [deps.getEnabledModels]
- * @param {() => Promise<object|null>} [deps.getTokenConfig]
+ * @param {(req: object) => Promise<string[]>} [deps.getEnabledModels]
+ * @param {(params: {modelId: string, endpoint?: string}) =>
+ *   Promise<{prompt?: number, completion?: number}|null>} [deps.getRates]
  */
 function createNexoraEnforcePlan(deps = {}) {
   const getPlanId = deps.getPlanId ?? defaultGetPlanId;
   const getEnabledModels = deps.getEnabledModels ?? defaultGetEnabledModels;
-  const getTokenConfig = deps.getTokenConfig ?? getPriceTable;
+  const getRates = deps.getRates ?? resolveModelRates;
 
   return async function nexoraEnforcePlan(req, res, next) {
     const modelId = resolveRequestedModel(req);
@@ -143,10 +161,15 @@ function createNexoraEnforcePlan(deps = {}) {
       return next();
     }
 
-    let tokenConfig;
+    const endpoint = resolveRequestedEndpoint(req);
+
+    let rates;
     let enabledModels;
     try {
-      [tokenConfig, enabledModels] = await Promise.all([getTokenConfig(), getEnabledModels(req)]);
+      [rates, enabledModels] = await Promise.all([
+        getRates({ modelId, endpoint }),
+        getEnabledModels(req),
+      ]);
     } catch (error) {
       // Falha ao resolver preços ou catálogo bloqueia a chamada. Liberar aqui
       // significaria consumo não contabilizado.
@@ -160,10 +183,11 @@ function createNexoraEnforcePlan(deps = {}) {
       );
     }
 
-    if (tokenConfig == null) {
-      logger.error?.('[nexora/enforcePlan] Tabela de preços indisponível; chamada bloqueada', {
+    if (rates == null) {
+      logger.error?.('[nexora/enforcePlan] Preço indisponível; chamada bloqueada', {
         userId,
         modelId,
+        endpoint,
       });
       return recusar(
         res,
@@ -171,7 +195,18 @@ function createNexoraEnforcePlan(deps = {}) {
       );
     }
 
-    const decision = authorizeModel({ modelId, plan: planId, tokenConfig, enabledModels });
+    /**
+     * `authorizeModel` recebe um mapa de preços. Como já resolvemos o preço
+     * deste modelo pelo regime do seu endpoint, montamos um mapa de uma única
+     * entrada. Isso mantém `authorizeModel` uma função pura e indiferente a
+     * qual provedor serviu o preço.
+     */
+    const decision = authorizeModel({
+      modelId,
+      plan: planId,
+      tokenConfig: { [modelId]: rates },
+      enabledModels,
+    });
 
     if (!decision.allowed) {
       logger.warn?.('[nexora/enforcePlan] Modelo negado', {
@@ -204,5 +239,6 @@ module.exports = {
   nexoraEnforcePlan,
   createNexoraEnforcePlan,
   resolveRequestedModel,
+  resolveRequestedEndpoint,
   defaultGetPlanId,
 };
