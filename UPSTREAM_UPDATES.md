@@ -27,6 +27,8 @@ arquivos do LibreChat são estas, e só estas:
 | `api/server/routes/agents/chat.js` | 1 import + 1 `router.use` | **médio** — é a rota de chat, mexida com frequência |
 | `.env.example` | 3 valores + seção ao final | baixo |
 | `.gitignore` | 1 exceção | baixo |
+| `Dockerfile` | cache persistente do npm + tetos de rede no `npm ci` | **médio** — o upstream mexe nesse bloco |
+| `.dockerignore` | exclusões de contexto (`**/dist`, `e2e`, logs do build) | baixo |
 | `librechat.yaml` | arquivo nosso | nenhum — ignorado no upstream |
 
 Tudo o mais é arquivo novo.

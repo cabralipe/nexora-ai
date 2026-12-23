@@ -29,6 +29,17 @@ services:
     build:
       context: .
       target: node
+      args:
+        # Teto do heap do Node na compilação do front-end.
+        #
+        # O padrão do Dockerfile é 6144 MB, dimensionado para a CI do upstream.
+        # A VM do WSL2 desta máquina tem 5 GB (ver `~/.wslconfig`), e um teto
+        # ACIMA da memória disponível não protege nada: o V8 só coleta lixo com
+        # agressividade ao se aproximar do limite, então ele estoura a VM antes
+        # disso e o kernel mata o processo com exit 137 — sem mensagem de erro
+        # que explique o que houve. Com o teto abaixo da memória real, o V8
+        # trabalha mais e a compilação termina.
+        NODE_MAX_OLD_SPACE_SIZE: 4096
 
     # Observação sobre UID/GID: o compose padrão usa `user: "${UID}:${GID}"` em
     # TRÊS serviços (api, meilisearch e rag_api). No Windows essas variáveis não

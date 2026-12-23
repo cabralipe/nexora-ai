@@ -30,7 +30,29 @@ administrativo financeiro **não foram iniciados**.
 - Node.js 20 ou superior
 - Docker em execução (Docker Desktop, no Windows)
 - Cerca de 15 GB livres em disco
+- **Pelo menos 5 GB de RAM na VM do Docker** (veja abaixo)
 - Uma chave do OpenRouter: https://openrouter.ai/keys
+
+No Windows, o Docker Desktop roda numa VM do WSL2 que, por padrão, fica com
+metade da RAM física. Numa máquina de 8 GB isso dá 3,78 GB — pouco para a
+construção da imagem, que compila o front-end inteiro. O sintoma não é um erro
+de memória: o kernel da VM entra em *global OOM* e começa a matar processos,
+então o que aparece é `ECONNRESET` no `npm ci`, ou o build morrendo com
+`error reading from server: EOF` quando a vítima é o próprio BuildKit. Parece
+falha de rede, e não é.
+
+Confira com `docker info --format '{{.MemTotal}}'`. Se der menos que ~5 GB, crie
+`%USERPROFILE%\.wslconfig`:
+
+```ini
+[wsl2]
+memory=5GB
+swap=8GB
+```
+
+e aplique com `wsl --shutdown` (o Docker Desktop reinicia a VM sozinho; os
+contêineres com `restart=unless-stopped` voltam no lugar). O `swap` existe para
+absorver o pico da compilação sem tirar mais RAM do Windows.
 
 ### Passo a passo
 
@@ -82,15 +104,29 @@ Para gravar a chave do OpenRouter pelo script:
 
 **3. Subir a plataforma**
 
-```bash
-docker compose up -d --build
+```powershell
+.\scripts\nexora-build.ps1
 ```
 
+Faz o mesmo que `docker compose up -d --build`, com duas diferenças que só
+importam na primeira construção: grava um log legível em `build-nexora.log` e
+**impede o Windows de suspender a máquina enquanto o build roda**.
+
 A primeira execução **constrói a imagem a partir do fonte local** e leva
-vários minutos. Isso é necessário: o `docker-compose.yml` padrão usa uma imagem
-pré-construída do LibreChat, que não contém o código comercial da Nexora. O
-`docker-compose.override.yml` (versionado, obrigatório) troca essa imagem pela
-construção local e monta o `librechat.yaml`.
+vários minutos — nesta máquina, mais de uma hora. Isso é necessário: o
+`docker-compose.yml` padrão usa uma imagem pré-construída do LibreChat, que não
+contém o código comercial da Nexora. O `docker-compose.override.yml` (versionado,
+obrigatório) troca essa imagem pela construção local e monta o `librechat.yaml`.
+
+> **Não feche a tampa nem mande suspender durante o build.** Se a máquina
+> suspender, a VM do WSL2 congela junto e, ao voltar, as conexões abertas já
+> morreram: o `npm ci` cai com `Client network socket disconnected before secure
+> TLS connection was established`, que parece falha de rede e não é. O script
+> bloqueia a suspensão *por ociosidade*; suspender à mão continua quebrando.
+
+Se a instalação de dependências cair mesmo assim, rode de novo: o `Dockerfile`
+guarda o cache do npm num volume persistente (`--mount=type=cache`), então a
+tentativa seguinte retoma de onde parou em vez de rebaixar tudo.
 
 Acompanhe os registros até a aplicação responder:
 

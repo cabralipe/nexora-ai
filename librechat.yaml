@@ -104,9 +104,16 @@ endpoints:
     models:
       - 'gpt-4o-mini'
       - 'gpt-4.1-mini'
-      - 'gpt-5-mini'
       - 'gpt-4.1'
       - 'gpt-4o'
+      # 'gpt-5-mini' foi removido desta lista: verificado contra
+      # GET https://api.openai.com/v1/models em 2026-12-17, a conta desta
+      # instalação não tem acesso a ele. Oferecê-lo no seletor produziria um
+      # erro vindo do provedor no meio da conversa, em vez de uma recusa clara.
+      #
+      # O modelo permanece em catalog.js, com preço correto, porque é válido em
+      # contas que tenham acesso: basta recolocá-lo aqui. Confira o acesso da
+      # sua conta antes.
     titleConvo: true
     titleModel: 'gpt-4o-mini'
 

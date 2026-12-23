@@ -15,3 +15,25 @@ docs
 
 # Ignore all hidden files
 .*
+
+# Nexora AI: artefatos compilados localmente.
+#
+# O Dockerfile roda `npm run frontend` (linha 64), que recompila
+# data-provider, data-schemas, api, client e chat de dentro da imagem.
+# Mandar os dist/ locais no contexto é transferência desperdiçada — eram
+# 107 dos 145 MB do contexto, e a transferência é o gargalo nesta máquina
+# (Docker Desktop lendo o sistema de arquivos do Windows via WSL2 fica em
+# torno de 0,25 MB/s; um build chegou a ser cancelado por travar nessa etapa).
+**/dist
+
+# Nexora AI: pastas e artefatos que não precisam entrar no contexto.
+#
+# `e2e` só é usada por `npm run e2e:*` e `npm run test:client-build`, que rodam
+# na máquina de desenvolvimento. O que o Dockerfile executa é `npm run frontend`,
+# que não toca nela, e `e2e` também não é workspace — então não faz falta para o
+# `npm ci`. São ~7 MB em muitos arquivos pequenos, e aqui o custo da transferência
+# é por arquivo, não por byte.
+e2e
+
+# Os registros do próprio script de build, que cresceriam a cada construção.
+build-nexora*.log

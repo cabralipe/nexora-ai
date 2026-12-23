@@ -18,8 +18,22 @@ RUN uv --version
 
 # Set configurable max-old-space-size with default
 ARG NODE_MAX_OLD_SPACE_SIZE=6144
-ARG NPM_CI_TIMEOUT_SECONDS=1500
-ARG NPM_CI_ATTEMPTS=2
+# Nexora AI: tetos de rede da instalação de dependências, todos ajustáveis por
+# `--build-arg` para quem estiver numa conexão pior (ou melhor) que a daqui.
+#
+# O teto por tentativa subiu de 1500s para 3600s e o número de tentativas de 2
+# para 4 porque, com o cache persistente adicionado abaixo, uma tentativa
+# interrompida RETOMA em vez de recomeçar: repetir ficou barato, e cortar cedo
+# uma instalação que estava progredindo virou o desperdício maior.
+ARG NPM_CI_TIMEOUT_SECONDS=3600
+ARG NPM_CI_ATTEMPTS=4
+# O padrão do npm é 5 min por requisição e 15 conexões simultâneas. Numa rede
+# ruim os dois atrapalham: um tarball grande estoura o prazo antes de terminar,
+# e a concorrência alta é justamente o que faz o par derrubar a sessão TLS
+# ("Client network socket disconnected before secure TLS connection was
+# established"). Menos sockets, mais paciência.
+ARG NPM_FETCH_TIMEOUT_MS=1200000
+ARG NPM_MAX_SOCKETS=6
 
 RUN mkdir -p /app && chown node:node /app
 WORKDIR /app
@@ -35,7 +49,24 @@ COPY --chown=node:node packages/api/package.json ./packages/api/package.json
 COPY --chown=node:node vendor/code ./vendor/code
 COPY --chown=node:node packages/chat/package.json ./packages/chat/package.json
 
-RUN \
+# Nexora AI: a instalação de dependências precisa SOBREVIVER a uma rede ruim.
+#
+# Como estava, cada tentativa reinstalava do zero: o cache do npm fica em
+# ~/.npm, dentro da camada que o BuildKit descarta quando o passo falha, e o
+# laço ainda rodava `npm cache clean --force` entre as tentativas. Numa rede
+# lenta esse é o pior comportamento possível — num build real nesta máquina a
+# primeira tentativa baixou por horas, caiu com ECONNRESET, e a segunda
+# recomeçou do zero para cair igual.
+#
+# `--mount=type=cache` guarda ~/.npm FORA da camada, num volume que persiste
+# entre tentativas E entre builds. Com ele o que já desceu, desceu: uma
+# tentativa interrompida retoma de onde parou. Por isso o `npm cache clean` saiu
+# do laço (jogava fora exatamente o que queremos preservar) e o
+# `--prefer-offline` entrou (usa o tarball em cache em vez de rebaixá-lo).
+#
+# `uid=1000,gid=1000` não é opcional: o `USER node` acima já está valendo, e um
+# volume de cache pertencente ao root seria somente-leitura para o npm.
+RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000,sharing=locked \
     # Allow mounting of these files, which have no default
     touch .env ; \
     # Create directories for the volumes to inherit the correct permissions
@@ -44,15 +75,16 @@ RUN \
     npm config set fetch-retry-maxtimeout 600000 ; \
     npm config set fetch-retries 5 ; \
     npm config set fetch-retry-mintimeout 15000 ; \
+    npm config set fetch-timeout "$NPM_FETCH_TIMEOUT_MS" ; \
+    npm config set maxsockets "$NPM_MAX_SOCKETS" ; \
     attempt=1 ; \
-    until timeout "$NPM_CI_TIMEOUT_SECONDS" npm ci --no-audit ; do \
+    until timeout "$NPM_CI_TIMEOUT_SECONDS" npm ci --no-audit --prefer-offline ; do \
         status=$? ; \
         if [ "$attempt" -ge "$NPM_CI_ATTEMPTS" ]; then \
             exit "$status" ; \
         fi ; \
         echo "npm ci --no-audit failed with exit code $status; retrying attempt $((attempt + 1))/$NPM_CI_ATTEMPTS" ; \
         attempt=$((attempt + 1)) ; \
-        npm cache clean --force || true ; \
         sleep 10 ; \
     done
 
